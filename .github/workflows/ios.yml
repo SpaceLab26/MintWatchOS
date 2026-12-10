@@ -1,0 +1,41 @@
+# Builds an unsigned MintCompanion.ipa on a macOS runner.
+# Download it from the run's "Artifacts" and sideload it (e.g. Sideloadly + a free Apple ID).
+name: iOS companion
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["companion/ios/**", ".github/workflows/ios.yml"]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        working-directory: companion/ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build (unsigned)
+        working-directory: companion/ios
+        run: |
+          xcodebuild -project MintCompanion.xcodeproj -scheme MintCompanion \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package .ipa
+        working-directory: companion/ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MintCompanion.app Payload/
+          zip -qry MintCompanion.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MintCompanion-ipa
+          path: companion/ios/MintCompanion.ipa

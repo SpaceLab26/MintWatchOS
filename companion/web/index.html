@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MintWatch Sync</title>
+<style>
+  :root { --mint:#5FF5B4; --mint-light:#D2FCEA; --mint-dim:#5E9C84; --mint-dark:#123A2C; --surface:#0A1F18; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:#000; color:var(--mint-light);
+         font:16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         display:flex; justify-content:center; padding:env(safe-area-inset-top) 18px 32px; }
+  main { width:100%; max-width:440px; }
+  h1 { font-weight:300; font-size:34px; margin:28px 0 4px; color:var(--mint); letter-spacing:.5px; }
+  p.sub { margin:0 0 24px; color:var(--mint-dim); }
+  .card { background:var(--surface); border-radius:22px; padding:18px 20px; margin-bottom:14px; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .label { color:var(--mint-dim); font-size:14px; }
+  .value { font-size:18px; }
+  button { appearance:none; border:0; border-radius:999px; font:inherit; font-weight:600; font-size:17px; line-height:1; padding:16px 22px;
+           background:var(--mint); color:#000; width:100%; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--mint); border:2px solid var(--mint-dark); }
+  button:disabled { opacity:.4; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+  input { width:100%; background:#000; color:var(--mint-light); border:2px solid var(--mint-dark);
+          border-radius:14px; padding:12px 14px; font:inherit; }
+  input:focus { outline:none; border-color:var(--mint); }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--mint-dark); display:inline-block; margin-right:8px; }
+  .dot.on { background:var(--mint); box-shadow:0 0 10px var(--mint); }
+  #log { font:12px/1.5 ui-monospace, Menlo, monospace; color:var(--mint-dim); white-space:pre-wrap; max-height:140px; overflow:auto; }
+  .big { font-size:42px; font-weight:300; color:var(--mint-light); }
+  input[type=checkbox] { accent-color:var(--mint); }
+  label.chk { display:flex; align-items:center; gap:10px; margin-top:12px; color:var(--mint-dim); font-size:14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>MintWatch</h1>
+  <p class="sub">Sync time &amp; weather to your watch over Bluetooth.</p>
+
+  <div class="card">
+    <div class="row">
+      <div><span class="dot" id="dot"></span><span id="status">Not connected</span></div>
+      <span class="label" id="battery"></span>
+    </div>
+    <div class="grid">
+      <button id="connect">Connect</button>
+      <button id="sync" class="secondary" disabled>Sync now</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="auto" checked style="width:auto"> Re-sync every 15 minutes while open</label>
+  </div>
+
+  <div class="card">
+    <div class="label">Weather location</div>
+    <div class="grid" style="grid-template-columns:2fr 1fr">
+      <input id="city" placeholder="City (blank = use GPS)">
+      <button id="units" class="secondary">°F</button>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <div>
+        <div class="big" id="wx-temp">--°</div>
+        <div class="label" id="wx-desc">No data yet</div>
+      </div>
+      <button id="find" class="secondary" style="width:auto" disabled>Find watch</button>
+    </div>
+  </div>
+
+  <div class="card"><div id="log"></div></div>
+  <p class="label"><b>Android:</b> open this page in Chrome. <b>iPhone:</b> use the <b>Bluefy</b> browser
+    (Safari does not support Web Bluetooth). Weather by Open-Meteo.</p>
+</main>
+
+<script>
+const SVC = "4d494e54-0001-4a8b-9c3e-574154434831";
+const RX  = "4d494e54-0002-4a8b-9c3e-574154434831";
+const TX  = "4d494e54-0003-4a8b-9c3e-574154434831";
+const $ = (id) => document.getElementById(id);
+let device, rx, autoTimer;
+let unitF = (localStorage.getItem("mint-unit") ?? (navigator.language === "en-US" ? "F" : "C")) === "F";
+$("city").value = localStorage.getItem("mint-city") || "";
+
+function log(msg) { const l = $("log"); l.textContent = `${new Date().toLocaleTimeString()}  ${msg}\n` + l.textContent; }
+function setUnits() { $("units").textContent = unitF ? "°F" : "°C"; localStorage.setItem("mint-unit", unitF ? "F" : "C"); }
+setUnits();
+$("units").onclick = () => { unitF = !unitF; setUnits(); if (rx) syncAll(); };
+$("city").onchange = () => localStorage.setItem("mint-city", $("city").value.trim());
+
+function setConnected(on) {
+  $("dot").classList.toggle("on", on);
+  $("status").textContent = on ? `Connected to ${device.name}` : "Not connected";
+  $("sync").disabled = $("find").disabled = !on;
+  $("connect").textContent = on ? "Disconnect" : "Connect";
+  if (!on) $("battery").textContent = "";
+}
+
+async function send(obj) {
+  const data = new TextEncoder().encode(JSON.stringify(obj));
+  if (data.length > 512) throw new Error("message too long");
+  await rx.writeValueWithResponse(data);
+}
+
+async function syncTime() {
+  const now = new Date();
+  await send({ t: Math.floor(now.getTime() / 1000), tz: -now.getTimezoneOffset() * 60 });
+  log("Time synced");
+}
+
+function getPosition() {
+  return new Promise((res, rej) => navigator.geolocation.getCurrentPosition(
+    (p) => res({ lat: p.coords.latitude, lon: p.coords.longitude, name: null }), rej,
+    { maximumAge: 10 * 60 * 1000, timeout: 15000 }));
+}
+
+async function locate() {
+  const q = $("city").value.trim();
+  if (q) {
+    const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&name=${encodeURIComponent(q)}`).then(r => r.json());
+    if (!r.results?.length) throw new Error(`City "${q}" not found`);
+    return { lat: r.results[0].latitude, lon: r.results[0].longitude, name: r.results[0].name };
+  }
+  const pos = await getPosition();
+  try {  // best-effort city name for the watch
+    const g = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${pos.lat}&longitude=${pos.lon}&localityLanguage=en`).then(r => r.json());
+    pos.name = g.city || g.locality || g.principalSubdivision || null;
+  } catch (_) {}
+  return pos;
+}
+
+async function syncWeather() {
+  const loc = await locate();
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}` +
+    `&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day` +
+    `&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=5&timezone=auto` +
+    (unitF ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "&wind_speed_unit=kmh");
+  const d = await fetch(url).then(r => r.json());
+  const c = d.current, day = d.daily, R = Math.round;
+  const w = {
+    c: (loc.name || "Here").slice(0, 30), t: R(c.temperature_2m),
+    h: R(day.temperature_2m_max[0]), l: R(day.temperature_2m_min[0]),
+    k: c.weather_code, d: c.is_day, hu: R(c.relative_humidity_2m), ws: R(c.wind_speed_10m),
+    u: unitF ? "F" : "C", wu: unitF ? "mph" : "km/h",
+    f: [1, 2, 3, 4].map(i => [day.weather_code[i], R(day.temperature_2m_max[i]), R(day.temperature_2m_min[i])]),
+  };
+  $("wx-temp").textContent = `${w.t}°`;
+  $("wx-desc").textContent = `${w.c} · H ${w.h}° L ${w.l}°`;
+  await send({ w });
+  log(`Weather sent: ${w.c} ${w.t}°${w.u}`);
+}
+
+async function syncAll() {
+  try { await syncTime(); await syncWeather(); }
+  catch (e) { log(`Sync error: ${e.message || e}`); }
+}
+
+function onStatus(ev) {
+  try {
+    const s = JSON.parse(new TextDecoder().decode(ev.target.value));
+    $("battery").textContent = s.bat >= 0 ? `${s.bat}%${s.chg ? " ⚡" : ""}` : "";
+  } catch (_) {}
+}
+
+async function connect() {
+  if (device?.gatt.connected) { device.gatt.disconnect(); return; }
+  try {
+    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
+    device.addEventListener("gattserverdisconnected", () => { setConnected(false); log("Disconnected"); rx = null; });
+    const gatt = await device.gatt.connect();
+    const svc = await gatt.getPrimaryService(SVC);
+    rx = await svc.getCharacteristic(RX);
+    const tx = await svc.getCharacteristic(TX);
+    tx.addEventListener("characteristicvaluechanged", onStatus);
+    await tx.startNotifications();
+    onStatus({ target: { value: await tx.readValue() } });
+    setConnected(true);
+    log(`Connected to ${device.name}`);
+    await syncAll();
+  } catch (e) { log(`Connect failed: ${e.message || e}`); }
+}
+
+$("connect").onclick = connect;
+$("sync").onclick = syncAll;
+$("find").onclick = () => send({ find: 1 }).then(() => log("Beep!")).catch(e => log(e.message));
+autoTimer = setInterval(() => { if (rx && $("auto").checked) syncAll(); }, 15 * 60 * 1000);
+if (!navigator.bluetooth) log("This browser has no Web Bluetooth. Use Chrome on Android, or the Bluefy app on iPhone.");
+</script>
+</body>
+</html>

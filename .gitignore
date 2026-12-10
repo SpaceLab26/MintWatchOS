@@ -1,0 +1,6 @@
+.pio/
+.vscode/
+tools/sim/build/
+tools/sim/out/
+tools/sim/sim
+dist/
