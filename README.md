@@ -28,7 +28,23 @@ Swipe left and right to move between pages.
 
 ## Flashing
 
-### PlatformIO (recommended)
+### Esptool Via Firmware File  (recommended)
+```bash
+python3 -m venv venv        # Create virtual environment
+source venv/bin/activate    # Activate virtual environment
+pip install esptool         # install esptool
+```
+1. Put device into bootloader mode (hold boot while connecting)
+2. Identify device file
+```bash
+ls /dev | grep -E 'ttyACM*|ttyUSB*'
+```
+3. Flash firmware file
+```bash
+esptool --chip esp32s3 --port /dev/[device] --baud 115200 write-flash 0x0 MintWatchOS.bin
+```
+
+### PlatformIO
 ```bash
 pio run -t upload        # builds and flashes over USB-C
 pio device monitor       # serial log (115200)
