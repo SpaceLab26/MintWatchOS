@@ -1,4 +1,4 @@
-# MintOS
+# MintWatchOS
 
 Smartwatch firmware for the **Waveshare ESP32-S3-Touch-AMOLED-2.06**: mint on true black, with a minimal interface. The iPhone sets the time and sends weather over Bluetooth LE.
 
